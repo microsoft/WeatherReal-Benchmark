@@ -9,6 +9,8 @@ import argparse
 import multiprocessing
 import os
 from functools import partial
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import pandas as pd
 from tqdm import tqdm
@@ -288,7 +290,17 @@ def pipeline(input_path, output_dir, year, overwrite=True):
     data = parse_single_file(input_path, input_path_last_year)
     data = aggregate_to_hourly(data)
     data = post_process(data, year)
-    data.astype("Float32").to_csv(output_path, float_format="%.1f")
+    temporary_path = None
+    try:
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=output_dir, prefix=f".{station}.csv.", suffix=".part", delete=False
+        ) as file:
+            temporary_path = Path(file.name)
+            data.astype("Float32").to_csv(file, float_format="%.1f")
+        temporary_path.replace(output_path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 def main(args):

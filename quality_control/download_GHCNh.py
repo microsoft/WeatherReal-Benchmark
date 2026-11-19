@@ -8,6 +8,7 @@ Use --overwrite to redownload existing files even when their size matches.
 import argparse
 import logging
 import multiprocessing
+import sys
 import time
 import xml.etree.ElementTree as ET
 from functools import partial
@@ -129,6 +130,7 @@ def download_GHCNh(year, file_list, output_dir, num_proc, overwrite=False):
             successful_downloads = sum(tqdm(pool.imap(func, file_list), total=len(file_list), desc="Downloading files"))
 
     logger.info(f"Successfully downloaded or already present {successful_downloads} out of {len(file_list)} files")
+    return successful_downloads
 
 
 def main():
@@ -147,7 +149,14 @@ def main():
 
     file_list = list_files(args.year)
     logger.info(f"Found {len(file_list)} stations for year {args.year}")
-    download_GHCNh(args.year, file_list, args.output_dir, args.num_proc, args.overwrite)
+    if not file_list:
+        logger.error(f"No GHCNh Parquet files found for year {args.year}")
+        sys.exit(1)
+    successful_downloads = download_GHCNh(args.year, file_list, args.output_dir, args.num_proc, args.overwrite)
+    if successful_downloads != len(file_list):
+        failed_downloads = len(file_list) - successful_downloads
+        logger.error(f"Failed to download {failed_downloads} out of {len(file_list)} files")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

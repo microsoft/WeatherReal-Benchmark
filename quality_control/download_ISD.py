@@ -1,6 +1,10 @@
 """
 Download ISD data from NOAA
 All available stations on the server will be downloaded
+
+Note: NOAA has retired ISD in favor of GHCNh, and the legacy NCEI HTTP directory URL below now
+redirects to the archived AWS S3 bucket (`https://noaa-global-hourly-pds.s3.amazonaws.com/`).
+This script is retained for historical reference; use `download_GHCNh.py` for current downloads.
 """
 
 import argparse
