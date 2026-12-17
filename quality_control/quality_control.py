@@ -29,23 +29,23 @@ Please refer to the WeatherReal paper for more details.
 import argparse
 import logging
 import os
+
 import numpy as np
 import pandas as pd
 import xarray as xr
 from algo import (
-    record_extreme,
     cluster,
-    distributional_gap,
-    neighbouring_stations,
-    spike,
-    persistence,
     cross_variable,
-    refinement,
+    distributional_gap,
     diurnal_cycle,
     fine_tuning,
+    neighbouring_stations,
+    persistence,
+    record_extreme,
+    refinement,
+    spike,
 )
-from algo.utils import merge_flags, Config, get_config, configure_logging
-
+from algo.utils import Config, configure_logging, get_config, merge_flags
 
 logger = logging.getLogger(__name__)
 CONFIG = get_config()
@@ -158,16 +158,25 @@ def quality_control(obs, rnl, f_similarity):
     # Cross variable check
     flag_cross = cross_variable_check(result)
 
-    # Merge all flags
+    # Merge flags before refinement; hide record-extreme errors (already masked to NaN in `result`)
+    # so they cannot be downgraded or erased during refinement, while preserving normal flags
     flags = xr.Dataset()
     for varname in varlist:
         logger.info(f"Merging flags for {varname}...")
-        merge_list = [
+        merge_list = []
+        if varname in flag_extreme:
+            merge_list.append(
+                flag_extreme[varname].where(flag_extreme[varname] != CONFIG["flag_error"], CONFIG["flag_missing"])
+            )
+        merge_list.extend(
             item[varname]
-            for item in [flag_extreme, flag_dis_neigh, flag_spike, flag_persistence, flag_cross]
+            for item in [flag_dis_neigh, flag_spike, flag_persistence, flag_cross]
             if varname in item
-        ]
-        flags[varname] = merge_flags(merge_list, priority=["normal", "suspect", "error"])
+        )
+        if merge_list:
+            flags[varname] = merge_flags(merge_list, priority=["normal", "suspect", "error"])
+        else:
+            flags[varname] = xr.full_like(result[varname], CONFIG["flag_missing"], dtype=np.int8)
 
     # Flag refinement
     flags_refined = xr.Dataset()
@@ -179,6 +188,12 @@ def quality_control(obs, rnl, f_similarity):
             flags_refined[varname] = refinement.run(result[varname], flags[varname], varname)
         if varname == "t":
             flags_refined[varname] = diurnal_cycle.run(result[varname], flags_refined[varname])
+        if varname in flag_extreme:
+            flags_refined[varname] = xr.where(
+                flag_extreme[varname] == CONFIG["flag_error"],
+                CONFIG["flag_error"],
+                flags_refined[varname],
+            )
 
     # Fine-tuning the flags
     flags_final = xr.Dataset()
