@@ -1,7 +1,7 @@
-import numpy as np
 import bottleneck as bn
-from .utils import get_config, intra_station_check, quality_control_statistics
+import numpy as np
 
+from .utils import get_config, intra_station_check, quality_control_statistics
 
 CONFIG = get_config()
 
@@ -95,9 +95,8 @@ def _spike_check_forward(ts, unset_flag, max_change):
                     cur_idx = start_idx - 1
                     break
                 continue
-            num_nan = 0
-
             isabrupt = np.abs(ts[cur_idx] - lastv) > max_change[num_nan]
+            num_nan = 0
             isopposite = (lastv - ts[cur_idx]) * change_sign < 0
             isnear = np.abs(ts[cur_idx] - leftv) <= return_diff
             if not isabrupt:
@@ -119,11 +118,14 @@ def _spike_check_forward(ts, unset_flag, max_change):
             break
         else:
             cur_idx = start_idx - 1
-        # Only flag the spike as erroneous when all the values are at least suspect
-        if (unset_flag[start_idx:cur_idx] != CONFIG["flag_normal"]).all():
-            flag[start_idx:cur_idx] = CONFIG["flag_error"]
-        else:
-            flag[start_idx:cur_idx] = CONFIG["flag_suspect"]
+        # Only flag the spike as erroneous when all valid values are at least suspect
+        if cur_idx > start_idx:
+            valid_slice = ~np.isnan(ts[start_idx:cur_idx])
+            unset_slice = unset_flag[start_idx:cur_idx][valid_slice]
+            if valid_slice.any() and np.isin(unset_slice, [CONFIG["flag_suspect"], CONFIG["flag_error"]]).all():
+                flag[start_idx:cur_idx] = CONFIG["flag_error"]
+            else:
+                flag[start_idx:cur_idx] = CONFIG["flag_suspect"]
     flag[isnan.astype(bool)] = CONFIG["flag_missing"]
     return flag
 
