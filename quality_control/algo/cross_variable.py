@@ -1,7 +1,7 @@
 import numpy as np
 import xarray as xr
-from .utils import get_config
 
+from .utils import get_config
 
 CONFIG = get_config()
 
@@ -40,10 +40,13 @@ def ra_consistency(ds):
     periods = [3, 6, 12, 24]
     for period in periods:
         da_longer = ds[f"ra{period}"]
-        for shift in range(1, period):
+        for shift in range(0, period):
             # Shift the precipitation in the longer period to align with the shorter period
-            shifted = da_longer.roll(time=-shift)
-            shifted[:, -shift:] = np.nan
+            if shift == 0:
+                shifted = da_longer
+            else:
+                shifted = da_longer.roll(time=-shift)
+                shifted[:, -shift:] = np.nan
             for target_period in [1, 3, 6, 12, 24]:
                 # Check if the two periods are overlapping
                 if target_period >= period or target_period + shift > period:
@@ -52,7 +55,7 @@ def ra_consistency(ds):
                 flag_indices = np.where(ds[f"ra{target_period}"].values - shifted.values > 0.101)
                 if len(flag_indices[0]) == 0:
                     continue
-                flag[f"ra{target_period}"].values[flag_indices] = 1
-                flag[f"ra{period}"].values[(flag_indices[0], flag_indices[1]+shift)] = 1
+                flag[f"ra{target_period}"].values[flag_indices] = CONFIG["flag_error"]
+                flag[f"ra{period}"].values[(flag_indices[0], flag_indices[1] + shift)] = CONFIG["flag_error"]
     flag = flag.where(ds.notnull(), CONFIG["flag_missing"])
     return flag
