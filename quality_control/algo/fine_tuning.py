@@ -95,7 +95,7 @@ def _upgrade_flags_all(flags, da):
     valid = da.notnull()
     proportion_flagged = mask.sum(dim="time") / valid.sum(dim="time")
 
-    upgraded_flags = flags.where(proportion_flagged < threshold, CONFIG["flag_error"])
+    upgraded_flags = flags.where(proportion_flagged <= threshold, CONFIG["flag_error"])
     upgraded_flags = upgraded_flags.where(valid, CONFIG["flag_missing"])
 
     return upgraded_flags
