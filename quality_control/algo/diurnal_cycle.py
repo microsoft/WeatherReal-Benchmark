@@ -1,10 +1,10 @@
+import bottleneck as bn
 import numpy as np
 import pandas as pd
 import xarray as xr
-import bottleneck as bn
 from suntime import Sun, SunTimeException
-from .utils import get_config, intra_station_check
 
+from .utils import get_config, intra_station_check
 
 CONFIG = get_config()
 
@@ -44,10 +44,10 @@ def _diurnal_cycle_check_daily(ts, lat, lon, date, max_bias):
     # Normalize the time series by the max and min values
     normed = (ts - maxv + amplitude) / amplitude
 
-    # Assume the diurnal cycle is a sine curve and the valley is 1H before the sunrise time
-    shift = (sunrise.hour + sunrise.minute / 60) / 24 * 2 * np.pi - 20 / 12 * np.pi - timestep.hour / 12 * np.pi
-    # A tolerance of 3 hours is allowed
-    tolerance_values = np.arange(-np.pi / 4, np.pi / 4 + 1e-5, np.pi / 12)
+    # Assume the diurnal cycle is a sine curve with the valley 1H before sunrise,
+    # allowing a +-2H tolerance so the minimum falls between 3H before and 1H after sunrise
+    shift = (sunrise.hour + sunrise.minute / 60) / 24 * 2 * np.pi - 19 / 12 * np.pi - timestep.hour / 12 * np.pi
+    tolerance_values = np.arange(-np.pi / 6, np.pi / 6 + 1e-5, np.pi / 12)
     for tolerance in tolerance_values:
         # Try to find a best fitted phase of the sine curve
         sine_curve = np.sin((2 * np.pi / 24) * np.arange(24) - shift - tolerance)
@@ -74,39 +74,31 @@ def _diurnal_cycle_check(ts, flagged, lat, lon, dates, max_bias):
     """
     new_flag = np.full_like(flagged, CONFIG["flag_missing"])
     length = len(flagged)
+    if length < 24:
+        return new_flag
     error_flags = np.argwhere((flagged == CONFIG["flag_error"]) | (flagged == CONFIG["flag_suspect"])).flatten()
-    end_idx = 0
+    end_idx = -1
     for idx, start_idx in enumerate(error_flags):
         if start_idx <= end_idx:
             continue
-        # Combine these short erroneous/suspect periods into a longer one
+        # Combine consecutive erroneous/suspect points (possibly separated by missing values)
         end_idx = start_idx
-        for next_idx in error_flags[idx+1:]:
-            if (
-                (flagged[idx+1: next_idx] == CONFIG["flag_normal"]).any() or
-                (flagged[idx+1: next_idx] == CONFIG["flag_suspect"]).any()
-            ):
+        for next_idx in error_flags[idx + 1:]:
+            if (flagged[end_idx + 1: next_idx] == CONFIG["flag_normal"]).any():
                 break
             end_idx = next_idx
         period_length = end_idx - start_idx + 1
         if period_length > 12:
             continue
-        # Select the daily series centered at the short erroneous/suspect period
-        if length % 2 == 1:
-            num_left, num_right = (24-period_length) // 2, (24-period_length) // 2 + 1
-        else:
-            num_left, num_right = (24-period_length) // 2, (24-period_length) // 2
-        if (flagged[start_idx-num_left: start_idx] != CONFIG["flag_normal"]).all():
+        # Select the 24-hour series centered on the flagged period (clamped to series bounds)
+        num_left = (24 - period_length) // 2
+        daily_start_idx = max(0, min(start_idx - num_left, length - 24))
+        daily_end_idx = daily_start_idx + 24
+        if (flagged[daily_start_idx:start_idx] != CONFIG["flag_normal"]).all():
             continue
-        if (flagged[end_idx+1: end_idx+1+num_right] != CONFIG["flag_normal"]).all():
+        if (flagged[end_idx + 1:daily_end_idx] != CONFIG["flag_normal"]).all():
             continue
-
-        daily_start_idx = start_idx - num_left
-        if daily_start_idx < 0:
-            daily_start_idx = 0
-        elif daily_start_idx > length - 24:
-            daily_start_idx = length - 24
-        daily_ts = ts[daily_start_idx: daily_start_idx + 24]
+        daily_ts = ts[daily_start_idx:daily_end_idx]
         daily_flag = _diurnal_cycle_check_daily(daily_ts, lat, lon, dates[daily_start_idx], max_bias=max_bias)
         new_flag[start_idx: end_idx+1] = daily_flag
 
