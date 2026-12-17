@@ -1,7 +1,7 @@
 import numpy as np
 from sklearn.cluster import DBSCAN
-from .utils import intra_station_check, quality_control_statistics, get_config
 
+from .utils import get_config, intra_station_check, quality_control_statistics
 
 CONFIG = get_config()
 
@@ -43,15 +43,20 @@ def _cluster_check(ts, reanalysis, min_samples_ratio, eps_scale, max_std_scale=N
     if min_num is not None and both_valid.sum() < min_num:
         return flag
 
+    rnl_valid = reanalysis[both_valid]
+    rnl_std = np.std(rnl_valid)
+    if np.ptp(rnl_valid) == 0 or rnl_std == 0:
+        return flag
+
     if max_std_scale is not None:
-        if np.std(ts[both_valid]) / np.std(reanalysis[both_valid]) <= max_std_scale:
+        if np.std(ts[both_valid]) / rnl_std <= max_std_scale:
             return flag
 
     indices = np.argwhere(both_valid).flatten()
     values1 = ts[indices]
     values2 = reanalysis[indices]
 
-    cluster = DBSCAN(min_samples=int(indices.size * min_samples_ratio), eps=np.std(reanalysis) * eps_scale)
+    cluster = DBSCAN(min_samples=int(indices.size * min_samples_ratio), eps=float(rnl_std * eps_scale))
     labels = cluster.fit((values1 - values2).reshape(-1, 1)).labels_
 
     # If all data points except noise are in the same cluster, just remove the noise
@@ -61,7 +66,7 @@ def _cluster_check(ts, reanalysis, min_samples_ratio, eps_scale, max_std_scale=N
     # If there is more than one cluster, select the cluster nearest to the reanalysis
     else:
         cluster_labels = np.unique(labels)
-        cluster_labels = list(cluster_labels >= 0)
+        cluster_labels = cluster_labels[cluster_labels >= 0]
         best_cluster = 0
         min_median = np.inf
         for label in cluster_labels:
