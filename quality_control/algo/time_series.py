@@ -1,7 +1,7 @@
 import numpy as np
 from scipy import stats
-from .utils import get_config
 
+from .utils import get_config
 
 CONFIG = get_config()
 
@@ -59,14 +59,13 @@ def _time_series_comparison(
         1D array with the same length as ts, containing flags for each value.
     """
     diff = ts1 - ts2
-    values = diff[~np.isnan(diff)]
+    all_valid = ~np.isnan(diff)
 
     # Apply mask to diff if provided
     if mask is not None:
-        masked_diff = diff[mask]
-        values = masked_diff[~np.isnan(masked_diff)]
+        values = diff[all_valid & mask]
     else:
-        values = diff[~np.isnan(diff)]
+        values = diff[all_valid]
 
     if values.size == 0:
         return np.full(diff.size, CONFIG["flag_missing"], dtype=np.int8)
@@ -94,9 +93,9 @@ def _time_series_comparison(
     # Try to get the index of first value where the gap larger than min_gap
     gap = mad * gap_scale
     large_gap = np.diff(larger_values) > gap
-    # If a gap is not found, no erroneous threshold is set
-    upper_bound = larger_values[np.argmax(large_gap)] if large_gap.any() else np.max(values)
-    if is_integer:
+    # If a gap is not found, no erroneous threshold is set for inliers
+    upper_bound = larger_values[np.argmax(large_gap)] if large_gap.any() else np.inf
+    if is_integer and np.isfinite(upper_bound):
         upper_bound = np.ceil(upper_bound)
 
     init_lower_bound = fixed_mean - fixed_std * suspect_std_scale
@@ -104,8 +103,8 @@ def _time_series_comparison(
         init_lower_bound = np.floor(init_lower_bound)
     smaller_values = np.insert(np.sort(values[values < init_lower_bound])[::-1], 0, init_lower_bound)
     small_gap = np.diff(smaller_values) < -gap
-    lower_bound = smaller_values[np.argmax(small_gap)] if small_gap.any() else np.min(values)
-    if is_integer:
+    lower_bound = smaller_values[np.argmax(small_gap)] if small_gap.any() else -np.inf
+    if is_integer and np.isfinite(lower_bound):
         lower_bound = np.floor(lower_bound)
 
     min_diff = diff
@@ -126,5 +125,15 @@ def _time_series_comparison(
     flag[min_diff > init_upper_bound] = CONFIG["flag_suspect"]
     flag[min_diff < lower_bound] = CONFIG["flag_error"]
     flag[min_diff > upper_bound] = CONFIG["flag_error"]
+    if mask is not None:
+        # Bound points explicitly excluded by `mask` (cluster outliers) outside both the calibration range
+        # and the suspect band, without affecting inliers when no gap is found.
+        cluster_upper = max(init_upper_bound, np.max(values))
+        cluster_lower = min(init_lower_bound, np.min(values))
+        if is_integer:
+            cluster_upper = np.ceil(cluster_upper)
+            cluster_lower = np.floor(cluster_lower)
+        excluded = ~mask
+        flag[excluded & ((min_diff > cluster_upper) | (min_diff < cluster_lower))] = CONFIG["flag_error"]
     flag[np.isnan(min_diff)] = CONFIG["flag_missing"]
     return flag

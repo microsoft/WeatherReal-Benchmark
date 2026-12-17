@@ -1,13 +1,13 @@
 import numpy as np
-from .utils import get_config, intra_station_check
 
+from .utils import get_config, intra_station_check
 
 CONFIG = get_config()
 
 
 def _is_monotonic(ts, start_idx, end_idx):
     # Search the left and right nearest non-error values
-    for left_idx in range(start_idx-1, max(0, start_idx-4), -1):
+    for left_idx in range(start_idx - 1, max(-1, start_idx - 4), -1):
         # Note that here the found value is bound to be non-error
         if np.isfinite(ts[left_idx]):
             break
@@ -28,15 +28,19 @@ def _is_monotonic(ts, start_idx, end_idx):
     return False
 
 
-def _is_ridge_or_trough(ts, start_idx, end_idx):
-    # Search the left and right nearest 3 non-error values
-    left_values = ts[max(0, start_idx-12): max(0, start_idx)]
-    left_values = left_values[np.isfinite(left_values)]
+def _is_ridge_or_trough(ts, cur_flag, start_idx, end_idx):
+    # Search the left and right nearest 4 non-error values
+    left_slice = slice(max(0, start_idx - 12), max(0, start_idx))
+    left_values = ts[left_slice]
+    left_valid = np.isfinite(left_values) & (cur_flag[left_slice] != CONFIG["flag_error"])
+    left_values = left_values[left_valid]
     if len(left_values) < 4:
         return False
     left_values = left_values[-4:]
-    right_values = ts[min(len(ts), end_idx): min(len(ts), end_idx+12)]
-    right_values = right_values[np.isfinite(right_values)]
+    right_slice = slice(min(len(ts), end_idx), min(len(ts), end_idx + 12))
+    right_values = ts[right_slice]
+    right_valid = np.isfinite(right_values) & (cur_flag[right_slice] != CONFIG["flag_error"])
+    right_values = right_values[right_valid]
     if len(right_values) < 4:
         return False
     right_values = right_values[:4]
@@ -98,7 +102,7 @@ def _refine_flag(cur_flag, ts, check_monotonic, check_ridge_trough):
                 break
             if check_monotonic and _is_monotonic(ts, idx, cur_idx):
                 new_flag[idx:cur_idx] = CONFIG["flag_suspect"]
-            if check_ridge_trough and _is_ridge_or_trough(ts, idx, cur_idx):
+            if check_ridge_trough and _is_ridge_or_trough(ts, cur_flag, idx, cur_idx):
                 new_flag[idx:cur_idx] = CONFIG["flag_suspect"]
             break
     new_flag[np.isnan(ts)] = CONFIG["flag_missing"]
