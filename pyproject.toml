@@ -9,7 +9,6 @@ dependencies = [
     "beautifulsoup4>=4.15.0",
     "bottleneck>=1.6.0",
     "dask[array]>=2026.8.0",
-    "geopy>=2.5.0",
     "matplotlib>=3.11.2",
     "metpy>=1.7.1",
     "netcdf4>=1.7.5.1.post1",
