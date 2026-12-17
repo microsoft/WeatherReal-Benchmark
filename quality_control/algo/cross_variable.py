@@ -37,7 +37,8 @@ def ra_consistency(ds):
         1D array with the same length as ts, containing flags for each value.
     """
     flag = xr.full_like(ds, CONFIG["flag_normal"], dtype=np.int8)
-    periods = [3, 6, 12, 24]
+    periods = [p for p in [3, 6, 12, 24] if f"ra{p}" in ds.data_vars]
+    target_periods = [p for p in [1, 3, 6, 12, 24] if f"ra{p}" in ds.data_vars]
     for period in periods:
         da_longer = ds[f"ra{period}"]
         for shift in range(0, period):
@@ -47,7 +48,7 @@ def ra_consistency(ds):
             else:
                 shifted = da_longer.roll(time=-shift)
                 shifted[:, -shift:] = np.nan
-            for target_period in [1, 3, 6, 12, 24]:
+            for target_period in target_periods:
                 # Check if the two periods are overlapping
                 if target_period >= period or target_period + shift > period:
                     continue

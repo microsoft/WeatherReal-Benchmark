@@ -33,6 +33,7 @@ import os
 import numpy as np
 import pandas as pd
 import xarray as xr
+
 from algo import (
     cluster,
     cross_variable,
@@ -58,6 +59,9 @@ def load_data(obs_path, rnl_path):
     """
     logger.info("Loading observation and reanalysis data")
     obs = xr.load_dataset(obs_path)
+    if set(obs.dims) != {"station", "time"}:
+        raise ValueError(f"Expected observation dims ('station', 'time'), got {tuple(obs.dims)}")
+    obs = obs.transpose("station", "time")
     year = obs["time"].dt.year.values[0]
     if not (obs["time"].dt.year == year).all():
         raise ValueError("Data contains multiple years, which is not supported yet")
@@ -70,22 +74,33 @@ def load_data(obs_path, rnl_path):
 
     # Please prepare the Reanalysis data in the same format as obs
     rnl = xr.load_dataset(rnl_path)
+    if set(rnl.dims) != {"station", "time"}:
+        raise ValueError(f"Expected reanalysis dims ('station', 'time'), got {tuple(rnl.dims)}")
+    rnl = rnl.transpose("station", "time")
     if obs.sizes != rnl.sizes:
         raise ValueError("The sizes of obs and rnl are different")
+    if not np.array_equal(obs["station"].values, rnl["station"].values):
+        raise ValueError("The station coordinates of obs and rnl do not match")
+    if not np.array_equal(obs["time"].values, rnl["time"].values):
+        raise ValueError("The time coordinates of obs and rnl do not match")
     return obs, rnl
 
 
 def cross_variable_check(obs):
     flag_cross = xr.Dataset()
     # Super-saturation check
-    flag_cross["t"] = cross_variable.supersaturation(obs["t"], obs["td"])
-    flag_cross["td"] = flag_cross["t"].copy()
+    if "t" in obs.data_vars and "td" in obs.data_vars:
+        flag_cross["t"] = cross_variable.supersaturation(obs["t"], obs["td"])
+        flag_cross["td"] = flag_cross["t"].copy()
     # Wind consistency check
-    flag_cross["ws"] = cross_variable.wind_consistency(obs["ws"], obs["wd"])
-    flag_cross["wd"] = flag_cross["ws"].copy()
-    flag_ra = cross_variable.ra_consistency(obs[["ra1", "ra3", "ra6", "ra12", "ra24"]])
-    for varname in ["ra1", "ra3", "ra6", "ra12", "ra24"]:
-        flag_cross[varname] = flag_ra[varname].copy()
+    if "ws" in obs.data_vars and "wd" in obs.data_vars:
+        flag_cross["ws"] = cross_variable.wind_consistency(obs["ws"], obs["wd"])
+        flag_cross["wd"] = flag_cross["ws"].copy()
+    ra_vars = [varname for varname in ["ra1", "ra3", "ra6", "ra12", "ra24"] if varname in obs.data_vars]
+    if len(ra_vars) >= 2:
+        flag_ra = cross_variable.ra_consistency(obs[ra_vars])
+        for varname in ra_vars:
+            flag_cross[varname] = flag_ra[varname].copy()
     return flag_cross
 
 
@@ -118,7 +133,7 @@ def quality_control(obs, rnl, f_similarity):
             continue
         logger.info(f"Distributional gap check for {varname}...")
         # Mask from cluster deviation check is used to exclude abnormal data in the following distributional gap check
-        mask = flag_cluster[varname] == CONFIG["flag_normal"]
+        mask = (flag_cluster[varname] == CONFIG["flag_normal"]) if varname in flag_cluster else None
         flag_distribution[varname] = distributional_gap.run(result[varname], rnl[varname], varname, mask)
 
     # Neighbouring station check
@@ -129,18 +144,24 @@ def quality_control(obs, rnl, f_similarity):
         logger.info(f"Neighbouring station check for {varname}...")
         flag_neighbour[varname] = neighbouring_stations.run(result[varname], f_similarity, varname)
 
-    # Spike check
+    # Merge flags from distributional gap and neighbouring station check for spike, persistence, and final merge
     flag_dis_neigh = xr.Dataset()
+    for varname in varlist:
+        dis_neigh_list = [item[varname] for item in [flag_distribution, flag_neighbour] if varname in item]
+        if dis_neigh_list:
+            flag_dis_neigh[varname] = merge_flags(dis_neigh_list, priority=["error", "suspect", "normal"])
+
+    # Spike check
     flag_spike = xr.Dataset()
     for varname in CONFIG["spike"]:
         if varname not in varlist:
             continue
         logger.info(f"Spike check for {varname}...")
-        # Merge flags from distributional gap and neighbouring station check for spike and persistence check
-        flag_dis_neigh[varname] = merge_flags(
-            [flag_distribution[varname], flag_neighbour[varname]], priority=["error", "suspect", "normal"]
-        )
-        flag_spike[varname] = spike.run(result[varname], flag_dis_neigh[varname], varname)
+        if varname in flag_dis_neigh:
+            flag_dis_neigh_cur = flag_dis_neigh[varname]
+        else:
+            flag_dis_neigh_cur = xr.full_like(result[varname], CONFIG["flag_missing"], dtype=np.int8)
+        flag_spike[varname] = spike.run(result[varname], flag_dis_neigh_cur, varname)
 
     # Persistence check
     flag_persistence = xr.Dataset()
@@ -158,42 +179,41 @@ def quality_control(obs, rnl, f_similarity):
     # Cross variable check
     flag_cross = cross_variable_check(result)
 
-    # Merge flags before refinement; hide record-extreme errors (already masked to NaN in `result`)
-    # so they cannot be downgraded or erased during refinement, while preserving normal flags
+    # Merge all flags
     flags = xr.Dataset()
     for varname in varlist:
         logger.info(f"Merging flags for {varname}...")
-        merge_list = []
-        if varname in flag_extreme:
-            merge_list.append(
-                flag_extreme[varname].where(flag_extreme[varname] != CONFIG["flag_error"], CONFIG["flag_missing"])
-            )
-        merge_list.extend(
+        merge_list = [
             item[varname]
-            for item in [flag_dis_neigh, flag_spike, flag_persistence, flag_cross]
+            for item in [flag_extreme, flag_dis_neigh, flag_spike, flag_persistence, flag_cross]
             if varname in item
-        )
+        ]
         if merge_list:
             flags[varname] = merge_flags(merge_list, priority=["normal", "suspect", "error"])
         else:
             flags[varname] = xr.full_like(result[varname], CONFIG["flag_missing"], dtype=np.int8)
 
-    # Flag refinement
+    # Flag refinement: exclude hard physical rejections (record-extreme and cross-variable)
+    # from both values and temporary flags so they cannot be downgraded or influence neighbors,
+    # then restore them as erroneous afterward
     flags_refined = xr.Dataset()
     for varname in varlist:
+        hard_error = xr.full_like(result[varname], False, dtype=bool)
+        for hard_flags in [flag_extreme, flag_cross]:
+            if varname in hard_flags:
+                hard_error = hard_error | (hard_flags[varname] == CONFIG["flag_error"])
+
+        refine_input = result[varname].where(~hard_error)
+        refine_flag = flags[varname].where(~hard_error, CONFIG["flag_missing"])
+
         if varname not in CONFIG["refinement"].keys():
-            flags_refined[varname] = flags[varname].copy()
+            flags_refined[varname] = refine_flag.copy()
         else:
             logger.info(f"Flag refinement for {varname}...")
-            flags_refined[varname] = refinement.run(result[varname], flags[varname], varname)
+            flags_refined[varname] = refinement.run(refine_input, refine_flag, varname)
         if varname == "t":
-            flags_refined[varname] = diurnal_cycle.run(result[varname], flags_refined[varname])
-        if varname in flag_extreme:
-            flags_refined[varname] = xr.where(
-                flag_extreme[varname] == CONFIG["flag_error"],
-                CONFIG["flag_error"],
-                flags_refined[varname],
-            )
+            flags_refined[varname] = diurnal_cycle.run(refine_input, flags_refined[varname])
+        flags_refined[varname] = xr.where(hard_error, CONFIG["flag_error"], flags_refined[varname])
 
     # Fine-tuning the flags
     flags_final = xr.Dataset()
@@ -220,12 +240,16 @@ def main(args):
     obs, rnl = load_data(args.obs_path, args.rnl_path)
     flags = quality_control(obs, rnl, args.similarity_path)
     if args.output_flags_dir:
+        os.makedirs(args.output_flags_dir, exist_ok=True)
         logger.info(f"Saving flags to {args.output_flags_dir}")
         for algo_name, flag_spec in flags.items():
             flag_spec.to_netcdf(os.path.join(args.output_flags_dir, f"{algo_name}.nc"))
     flags_final = flags["flags_final"]
     for varname in obs.data_vars.keys():
         obs[varname] = obs[varname].where(flags_final[varname] != CONFIG["flag_error"])
+    output_dir = os.path.dirname(args.output_path)
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
     obs.to_netcdf(args.output_path)
     logger.info(f"Quality control finished. The results are saved to {args.output_path}")
 
