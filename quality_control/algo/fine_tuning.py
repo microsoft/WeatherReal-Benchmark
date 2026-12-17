@@ -1,8 +1,8 @@
-import numpy as np
 import bottleneck as bn
+import numpy as np
 import xarray as xr
-from .utils import get_config, intra_station_check
 
+from .utils import get_config, intra_station_check
 
 CONFIG = get_config()
 
@@ -53,23 +53,25 @@ def _upgrade_flags_window(flags, da):
     mask = (flags_array == CONFIG["flag_suspect"]) | (flags_array == CONFIG["flag_error"])
     valid = ~np.isnan(data_array)
 
-    # Calculate rolling sums
-    rolling_sum = bn.move_sum(mask.astype(np.float64), window=window_size, min_count=1, axis=1)
-    rolling_sum_valid = bn.move_sum(valid.astype(np.float64), window=window_size, min_count=1, axis=1)
+    # Calculate rolling sums over full trailing windows of size effective_window
+    num_times = flags_array.shape[1]
+    effective_window = min(window_size, num_times)
+    rolling_sum = bn.move_sum(mask.astype(np.float64), window=effective_window, min_count=1, axis=1)
+    rolling_sum_valid = bn.move_sum(valid.astype(np.float64), window=effective_window, min_count=1, axis=1)
     rolling_sum_valid = np.where(rolling_sum_valid == 0, np.nan, rolling_sum_valid)
 
     # Calculate proportion of flagged points among valid data points
     proportion_flagged = rolling_sum / rolling_sum_valid
 
-    # Create a padded array for centered calculation
-    pad_width = window_size // 2
-    exceed_threshold = np.pad(proportion_flagged > threshold, ((0, 0), (pad_width, pad_width)), mode='edge')
+    # Only evaluate full trailing windows [j - effective_window + 1, j] to avoid
+    # tiny-sample false positives at the start of the time series
+    exceed_threshold = np.zeros(flags_array.shape, dtype=np.float64)
+    exceed_threshold[:, effective_window - 1:] = proportion_flagged[:, effective_window - 1:] > threshold
 
-    # Use move_max on the padded array
-    expanded_mask = bn.move_max(exceed_threshold.astype(np.float64), window=window_size, min_count=1, axis=1)
-
-    # Remove padding
-    expanded_mask = expanded_mask[:, pad_width:-pad_width]
+    # Expand each exceeding trailing window [j - effective_window + 1, j] backward to cover all its points
+    expanded_mask = bn.move_max(
+        exceed_threshold[:, ::-1], window=effective_window, min_count=1, axis=1
+    )[:, ::-1]
 
     # Upgrade suspect flags to error flags where the expanded mask is True
     upgraded_flags = np.where(
@@ -94,7 +96,7 @@ def _upgrade_flags_all(flags, da):
     proportion_flagged = mask.sum(dim="time") / valid.sum(dim="time")
 
     upgraded_flags = flags.where(proportion_flagged < threshold, CONFIG["flag_error"])
-    upgraded_flags = flags.where(valid, CONFIG["flag_missing"])
+    upgraded_flags = upgraded_flags.where(valid, CONFIG["flag_missing"])
 
     return upgraded_flags
 
