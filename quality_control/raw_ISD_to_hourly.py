@@ -16,7 +16,6 @@ from functools import partial
 import pandas as pd
 from tqdm import tqdm
 
-
 # Quality code for erroneous values flagged by ISD
 # To collect as much data as possible and avoid some values flagged by unknown codes being excluded,
 # We choose the strategy "only values marked with known error tags will be rejected"

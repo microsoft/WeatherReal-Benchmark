@@ -15,7 +15,6 @@ from tempfile import NamedTemporaryFile
 import pandas as pd
 from tqdm import tqdm
 
-
 # Legacy QC rules for the core variables and target precipitation periods.
 LEGACY_ERROR_GROUPS = [
     (["313", "314", "315", "322", "335", "343", "344", "346"], ["3", "7"]),

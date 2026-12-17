@@ -15,10 +15,9 @@ from pathlib import Path
 
 import pandas as pd
 import requests
+from algo.utils import configure_logging
 from bs4 import BeautifulSoup
 from tqdm import tqdm
-from algo.utils import configure_logging
-
 
 URL_DATA = "https://www.ncei.noaa.gov/data/global-hourly/access/"
 

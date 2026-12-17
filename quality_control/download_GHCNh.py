@@ -17,9 +17,8 @@ from tempfile import NamedTemporaryFile
 
 import pandas as pd
 import requests
-from tqdm import tqdm
 from algo.utils import configure_logging
-
+from tqdm import tqdm
 
 URL_DATA = "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/"
 MAX_ATTEMPTS = 3
