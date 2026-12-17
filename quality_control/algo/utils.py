@@ -1,9 +1,9 @@
 import logging
 import os
+
 import numpy as np
 import xarray as xr
 import yaml
-
 
 logger = logging.getLogger(__name__)
 
@@ -30,21 +30,29 @@ def configure_logging(verbose=1):
 class Config:
     _instance = None
 
-    def __new__(cls, config_path=None):
+    def __new__(cls, *_args, **_kwargs):
         if cls._instance is None:
-            if config_path is None:
-                config_path = os.path.join(os.path.dirname(__file__), "config.yaml")
-            cls._instance = super(Config, cls).__new__(cls)
-            cls._instance.__init__(config_path)
+            cls._instance = super().__new__(cls)
         return cls._instance
 
-    def __init__(self, config_path):
-        if not hasattr(self, 'config'):
+    def __init__(self, config_path=None):
+        if not hasattr(self, "config"):
+            self.config = {}
+        if config_path is not None:
             self._load_config(config_path)
+            os.environ["WEATHERREAL_QC_CONFIG"] = os.path.abspath(config_path)
+        elif not self.config:
+            default_path = os.environ.get(
+                "WEATHERREAL_QC_CONFIG",
+                os.path.join(os.path.dirname(__file__), "config.yaml"),
+            )
+            self._load_config(default_path)
 
     def _load_config(self, config_path):
         with open(config_path, "r", encoding="utf-8") as file:
-            self.config = yaml.safe_load(file)
+            loaded = yaml.safe_load(file)
+        self.config.clear()
+        self.config.update(loaded)
 
     def get(self, key):
         if key not in self.config:
@@ -125,12 +133,19 @@ def quality_control_statistics(data, flag):
     num_suspect = (flag == CONFIG["flag_suspect"]).sum().item()
     num_error = (flag == CONFIG["flag_error"]).sum().item()
     num_checked = num_normal + num_suspect + num_error
-    logger.debug(f"{num_valid / data.size:.5%} of the data are valid")
+    valid_ratio = num_valid / data.size if data.size > 0 else 0.0
+    logger.debug(f"{valid_ratio:.5%} of the data are valid")
+    if num_valid == 0:
+        logger.debug("No valid data to check")
+        return num_valid, num_normal, num_suspect, num_error
     logger.debug(f"{num_checked / num_valid:.5%} of the valid data are checked")
+    if num_checked == 0:
+        logger.debug("No valid data were checked")
+        return num_valid, num_normal, num_suspect, num_error
     logger.debug(
         "%s/%s/%s of the checked data are flagged as normal/suspect/erroneous",
         f"{num_normal / num_checked:.5%}",
         f"{num_suspect / num_checked:.5%}",
-        f"{num_error / num_checked:.5%}"
+        f"{num_error / num_checked:.5%}",
     )
     return num_valid, num_normal, num_suspect, num_error
