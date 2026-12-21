@@ -120,7 +120,9 @@ The WeatherReal datasets are available from the following locations:
 ## Evaluation code
 
 The evaluation code is written in Python and is available in the `evaluation` directory. The code is designed to be
-flexible and can be used to evaluate a wide range of forecast schemas. The launch script `evaluate.py` can be used to run
+flexible and can be used to evaluate a wide range of forecast schemas. Python dependencies are defined in
+`pyproject.toml` and locked in `uv.lock` (install with `uv sync --locked`, then either activate `.venv` to run
+`python` directly or prefix commands with `uv run`). The launch script `evaluate.py` can be used to run
 the evaluation. The following example illustrates how to evaluate temperature forecasts from gridded and point-based models:
 
 ```bash
