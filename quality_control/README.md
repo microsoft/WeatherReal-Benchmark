@@ -1,3 +1,15 @@
+## Environment Setup
+
+From the repository root, install the locked Python environment with [`uv`](https://docs.astral.sh/uv/):
+
+```bash
+uv sync --locked
+```
+
+Once installed, you can run scripts either by activating the created virtual environment (`source .venv/bin/activate`, then running `python ...`) or directly via `uv run python ...`.
+
+## Workflow
+
 The quality control code in this directory is written in Python and is used by WeatherReal for downloading, post-processing, and quality control of ISD data. However, its modules can also be used for quality control of observation data from other sources. It includes four launch scripts:
 
 	1.	`download_ISD.py`, used to download ISD data from the NCEI server;

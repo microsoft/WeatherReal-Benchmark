@@ -1,5 +1,6 @@
 [MAIN]
 
+py-version=3.13
 max-line-length=120
 
 [MESSAGES CONTROL]
