@@ -154,7 +154,7 @@ def filter_by_region(forecast: ForecastData, region_name: str, station_list: Lis
         return forecast
     merge_data = forecast.merge_data
     filtered_merge_data = ForecastData(
-        merge_data=merge_data.sel(station=merge_data.station.values.isin(station_list)),
+        merge_data=merge_data.sel(station=merge_data.station.isin(station_list)),
         info=forecast.info
     )
     return filtered_merge_data
