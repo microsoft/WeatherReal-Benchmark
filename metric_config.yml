@@ -41,7 +41,7 @@ cloud:
       threshold: 2
 
     ERROR_5:
-      method: accuracy
+      method: error
       threshold: 5
 
     ETS_1p5:
