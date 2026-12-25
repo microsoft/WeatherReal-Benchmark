@@ -1,10 +1,12 @@
 """Regression tests for named station subsets in the evaluation driver."""
+import tempfile
 import unittest
+from pathlib import Path
 
 import xarray as xr
 
 from evaluate import filter_by_region
-from evaluation.utils import ForecastData
+from evaluation.utils import ForecastData, get_metric_multiple_stations
 
 
 class RegionFilterTest(unittest.TestCase):
@@ -24,3 +26,11 @@ class RegionFilterTest(unittest.TestCase):
 
     def test_all_does_not_filter(self):
         self.assertIs(filter_by_region(self.merged, "all", []), self.merged)
+
+
+    def test_region_csv_preserves_leading_zero_in_station_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "London.csv"
+            path.write_text("Station\n03772099999\n", encoding="utf-8")
+            regions = get_metric_multiple_stations(str(path))
+        self.assertEqual(regions["London"], ["03772099999"])

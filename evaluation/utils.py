@@ -72,7 +72,7 @@ def get_metric_multiple_stations(files):
         if os.path.exists(f):
             try:
                 key = os.path.basename(f).replace(".csv", "")
-                data[key] = [str(id) for id in pd.read_csv(f)['Station'].tolist()]
+                data[key] = [str(id) for id in pd.read_csv(f, dtype={'Station': str})['Station'].tolist()]
             except Exception:
                 logger.error(f"Error opening {f}!")
                 raise
